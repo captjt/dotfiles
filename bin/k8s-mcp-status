@@ -7,7 +7,7 @@ log_dir="$HOME/Library/Logs/k8s-mcp"
 
 printf '%-10s %-8s %-7s %-12s %-12s\n' ENVIRONMENT TUNNEL PORT MCP_CLIENTS CLUSTER
 
-for environment_name in dev staging; do
+for environment_name in dev staging prod; do
   port=$(gke-tunnel port "$environment_name" 2>/dev/null || print '?')
   if gke-tunnel status "$environment_name" true >/dev/null 2>&1; then
     tunnel_status=up

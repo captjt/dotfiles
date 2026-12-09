@@ -9,6 +9,10 @@
       path: gcloud/com.jordan.gke-tunnel.staging.plist
       create: true
       if: test -f gcloud/com.jordan.gke-tunnel.staging.plist
+    ~/Library/LaunchAgents/com.jordan.gke-tunnel.prod.plist:
+      path: gcloud/com.jordan.gke-tunnel.prod.plist
+      create: true
+      if: test -f gcloud/com.jordan.gke-tunnel.prod.plist
 
 - brewfile:
     - Brewfile
