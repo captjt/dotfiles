@@ -12,7 +12,16 @@
         echo "Backed up existing $path to $backup_path"
       }
 
-      for consumer_dir in "$HOME/.codex/skills" "$HOME/.claude/skills" "$HOME/.factory/skills"; do
+      if [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-cli" ] || command -v agy >/dev/null 2>&1; then
+        mkdir -p "$HOME/.gemini/config"
+      fi
+
+      for consumer_dir in \
+        "$HOME/.codex/skills" \
+        "$HOME/.claude/skills" \
+        "$HOME/.factory/skills" \
+        "$HOME/.gemini/config/skills" \
+        "$HOME/.gemini/antigravity/skills"; do
         consumer_parent="$(dirname "$consumer_dir")"
         [ -d "$consumer_parent" ] || continue
 

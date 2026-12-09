@@ -87,9 +87,15 @@ link_global_agent_skills_to_consumers() {
 		"$HOME/.codex/skills"
 		"$HOME/.claude/skills"
 		"$HOME/.factory/skills"
+		"$HOME/.gemini/config/skills"
+		"$HOME/.gemini/antigravity/skills"
 	)
 
 	[ -d "$skills_dir" ] || return
+
+	if [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-cli" ] || command -v agy >/dev/null 2>&1; then
+		mkdir -p "$HOME/.gemini/config"
+	fi
 
 	for consumer_dir in "${consumer_dirs[@]}"; do
 		consumer_parent="$(dirname "$consumer_dir")"

@@ -18,6 +18,15 @@
       "skillFolderHash": "437437f7f20bcdbbdb3081cf164435a388c0a39a",
       "installedAt": "2026-03-17T14:01:52.562Z",
       "updatedAt": "2026-03-17T14:01:52.562Z"
+    },
+    "tts": {
+      "source": "captjt/skill-tts",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/captjt/skill-tts.git",
+      "skillPath": "skills/tts/SKILL.md",
+      "skillFolderHash": "36a8640d49ad0fe785781906a27be7ebdd5c3ddf",
+      "installedAt": "2026-10-15T15:20:44.336Z",
+      "updatedAt": "2026-10-15T15:20:44.336Z"
     }
   },
   "dismissed": {
@@ -28,10 +37,16 @@
     "cline",
     "codex",
     "cursor",
+    "droid",
+    "fx",
     "gemini-cli",
     "github-copilot",
-    "kimi-cli",
+    "kilo",
+    "kimi-code-cli",
+    "opencode",
+    "pi",
     "warp",
+    "zed",
     "claude-code"
   ]
 }
