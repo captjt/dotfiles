@@ -52,3 +52,9 @@ signatures
 result
 result-*
 .direnv/
+
+# Work-specific, kept local for now:
+agents/skills/pr-create/
+agents/skills/pr-reply/
+agents/skills/pr-review-post/
+viper/
