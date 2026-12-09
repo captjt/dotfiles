@@ -1,0 +1,3 @@
+# Herdr writes these into each mod folder for editors' type checking.
+mods/*/gpui-kit.d.ts
+mods/*/jsconfig.json

@@ -1,0 +1,26 @@
+# Forge for Rex: steel-black with a molten orange cursor. A Ghostty theme
+# file, ported from the Herdr app theme in ~/.dotfiles/herdr/themes/forge.json.
+# Rex takes only terminal colors from a theme and blends its window chrome
+# from the background, so Herdr's accent, panel and status colors stay there.
+palette = 0=#151b26
+palette = 1=#ff4d6a
+palette = 2=#4fe3a1
+palette = 3=#ffb547
+palette = 4=#4da3ff
+palette = 5=#b98bff
+palette = 6=#2ee6d6
+palette = 7=#c4cfdc
+palette = 8=#5d6a7e
+palette = 9=#ff7a8f
+palette = 10=#7cf0bf
+palette = 11=#ffd27a
+palette = 12=#7dbcff
+palette = 13=#d2b3ff
+palette = 14=#7ff5ea
+palette = 15=#f2f6fa
+background = #0b0e14
+foreground = #d6dee8
+cursor-color = #ff7a1a
+cursor-text = #0b0e14
+selection-background = #1b3a4b
+selection-foreground = #d6dee8

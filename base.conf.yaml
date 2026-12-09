@@ -28,6 +28,41 @@
     # Rex config (init.lua loads any local actions):
     ~/.config/rex: rex
 
+    # Herdr app: the personal settings, layout, keys and mods. Herdr writes the rest of
+    # ~/.config/herdr-app itself, including a default keys.json on first start.
+    ~/.config/herdr-app/keys.json:
+      path: herdr/keys.json
+      create: true
+      force: true
+    ~/.config/herdr-app/settings.json:
+      path: herdr/settings.json
+      create: true
+      force: true
+    ~/.config/herdr-app/layouts/my-main.json:
+      path: herdr/layouts/my-main.json
+      create: true
+    ~/.config/herdr-app/layouts/forge.json:
+      path: herdr/layouts/forge.json
+      create: true
+    ~/.config/herdr-app/layouts/forge.svg:
+      path: herdr/layouts/forge.svg
+      create: true
+    ~/.config/herdr-app/themes/forge.json:
+      path: herdr/themes/forge.json
+      create: true
+    ~/.config/herdr-app/backgrounds/forge.svg:
+      path: herdr/backgrounds/forge.svg
+      create: true
+    ~/.config/herdr-app/mods/k8s-status:
+      path: herdr/mods/k8s-status
+      create: true
+
+    # Zed: the Forge theme, ported from the Herdr app theme. Zed loads every theme file
+    # in ~/.config/zed/themes, so pick "Forge" in the theme selector (cmd-k cmd-t).
+    ~/.config/zed/themes/forge.json:
+      path: zed/themes/forge.json
+      create: true
+
     # Codex settings:
     ~/.codex/AGENTS.md:
       path: codex/AGENTS.md

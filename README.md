@@ -20,6 +20,16 @@ Refresh only the shared agent-skill links with:
 just agent-skills
 ```
 
+### Herdr
+
+`herdr` holds the Herdr desktop app's personal files: the `my-main` layout, the `forge` layout with its theme and wallpaper, `keys.json`, and the `k8s-status` status bar mod (GKE tunnels and MCP clients). The installer links each into `~/.config/herdr-app`; Herdr writes everything else there.
+
+Herdr doesn't see edits made through a link. After changing a file here, touch its link to reload it:
+
+```shell
+touch -h ~/.config/herdr-app/mods/k8s-status
+```
+
 ### Nix migration
 
 The `nix-migration` branch is adding Nix alongside the existing Dotbot installer. The current `install.sh`, Dotbot configs, and `Brewfile` are intentionally left in place while the Nix setup matures.
