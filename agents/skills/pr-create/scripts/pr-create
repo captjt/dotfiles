@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# pr-create: open a PR, or update its description, as an agent on your behalf.
+# See ../SKILL.md for the format.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+pr-create: open a GitHub PR from the current branch, or update an open PR's
+description, with a footer that names the agent and the account it acts for.
+
+Usage:
+  pr-create --repo OWNER/NAME --title TITLE --by WHO [options] BODY.md
+  pr-create --repo OWNER/NAME --pr N --by WHO [--title TITLE] [options] BODY.md
+
+Options:
+  --repo OWNER/NAME   repository (required)
+  --title TITLE       a Conventional Commit title, such as
+                      "feat(cli): add a --json flag to status"
+                      (required to open; optional to update)
+  --by WHO            the harness and model writing the PR, for the footer,
+                      such as "Claude Code (Opus 5.5)" (required)
+  --pr N              update this PR's description instead of opening one
+  --closes ID         the Linear issue this PR completes, such as ENG-142;
+                      "Closes ID" is allowed only for it. Repeatable.
+  --base BRANCH       base branch (default: main)
+  --draft             open as a draft
+  --reviewer LOGIN    request a review. Repeatable.
+  --dry-run           print the title and rendered body; change nothing
+
+Exit status:
+  0  opened, updated, or rendered with --dry-run
+  1  usage error, or GitHub refused
+  3  the branch has commits that aren't pushed: push first
+  4  the draft breaks a rule: title, first person, a Linear closing word
+     before an issue the PR doesn't complete, or a PR that already exists
+EOF
+}
+
+upper() { tr '[:lower:]' '[:upper:]' <<<"$1"; }
+
+die() {
+	local code=$1
+	shift
+	printf 'pr-create: %s\n' "$*" >&2
+	exit "$code"
+}
+
+repo="" title="" by="" pr="" base=main body="" draft=0 dry=0
+closes=() reviewers=()
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	--repo) repo=$2; shift 2 ;;
+	--title) title=$2; shift 2 ;;
+	--by) by=$2; shift 2 ;;
+	--pr) pr=$2; shift 2 ;;
+	--closes) closes+=("$2"); shift 2 ;;
+	--base) base=$2; shift 2 ;;
+	--draft) draft=1; shift ;;
+	--reviewer) reviewers+=("$2"); shift 2 ;;
+	--dry-run) dry=1; shift ;;
+	-h | --help) usage; exit 0 ;;
+	-*) die 1 "unknown option $1" ;;
+	*) body=$1; shift ;;
+	esac
+done
+[[ -n $repo && -n $by && -n $body ]] || { usage >&2; exit 1; }
+[[ -n $pr || -n $title ]] || die 1 "--title is required to open a PR"
+[[ -z $pr || $pr =~ ^[0-9]+$ ]] || die 1 "--pr must be a number"
+[[ -f $body ]] || die 1 "no body at $body"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# --- Where the PR is -------------------------------------------------------
+
+if [[ -n $pr ]]; then
+	gh pr view "$pr" -R "$repo" --json state,headRefName,baseRefName,title >"$tmp/pr.json" || die 1 "can't read #$pr"
+	branch=$(jq -r .headRefName "$tmp/pr.json")
+	base=$(jq -r .baseRefName "$tmp/pr.json")
+	[[ $(jq -r .state "$tmp/pr.json") == OPEN ]] || die 4 "#$pr is $(jq -r .state "$tmp/pr.json" | tr '[:upper:]' '[:lower:]'); its description is final"
+	title=${title:-$(jq -r .title "$tmp/pr.json")}
+else
+	branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || die 1 "run this inside the repository, on the PR's branch"
+	[[ $branch != HEAD && $branch != "$base" ]] || die 1 "check out the PR's branch first, not ${branch}"
+	existing=$(gh pr list -R "$repo" --head "$branch" --state open --json number --jq '.[0].number // empty')
+	[[ -z $existing ]] || die 4 "$branch already has #$existing; pass --pr $existing to update its description"
+fi
+
+# What the description covers is pushed: the local branch, when it's checked
+# out here, matches GitHub.
+if [[ $(git rev-parse --abbrev-ref HEAD 2>/dev/null) == "$branch" ]]; then
+	remote=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+	[[ -n $remote ]] || die 3 "$branch isn't on GitHub. Push it first: git push -u origin $branch"
+	[[ $remote == "$(git rev-parse HEAD)" ]] || die 3 "$branch has commits GitHub doesn't. Push them first."
+fi
+
+# --- The draft follows the rules -------------------------------------------
+
+types='feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert'
+[[ $title =~ ^($types)(\([a-z0-9/._,-]+\))?!?:\ [^[:space:]] ]] ||
+	die 4 "the title isn't a Conventional Commit, such as \"feat(api): …\": $title"
+
+# Earlier footers and Claude Code's own attribution line give way to the
+# footer this renders.
+perl -0777 -pe '
+	s/\r\n/\n/g;
+	s/\s*\n---\s*\n+<div align="right"><sub><i>[^\n]*? on behalf of \@[^\n]*<\/i><\/sub><\/div>\s*$//s;
+	s/\s*\n🤖 Generated with \[Claude Code\]\([^)]*\)\s*$//s;
+	s/\s*\z/\n/' "$body" >"$tmp/body.md"
+[[ -s $tmp/body.md ]] || die 4 "the body is empty"
+
+# The footer says who wrote it, so the text never speaks in the first person.
+# Code spans and fenced blocks are skipped. post-review and pr-reply run the
+# same check.
+perl -0777 -pe 's/```.*?```//gs; s/`[^`\n]*`//g' "$tmp/body.md" >"$tmp/prose"
+if hits=$(grep -nE "(^|[^[:alnum:]_/'-])(I|I'm|I've|I'd|I'll|my|My|me|we|We|we're|We're|our|Our|us)([^[:alnum:]_/'-]|$)" "$tmp/prose" | cut -c1-200); then
+	die 4 "the body speaks in the first person; the footer already says who wrote it. Rewrite these lines:
+$hits"
+fi
+
+# Linear reads closing words before an issue ID in the title, body, and
+# commits, then moves the issue and closes it on merge. Only --closes issues
+# may follow one. "Part of ENG-N" links without closing.
+words='close|closes|closed|closing|fix|fixes|fixed|fixing|resolve|resolves|resolved|resolving|complete|completes|completed|completing'
+# Code doesn't hide a closing word from Linear, so this reads the raw text.
+printf '%s\n' "$title" >"$tmp/linear"
+cat "$tmp/body.md" >>"$tmp/linear"
+closing() { perl -ne 'print "$2\t$1 $2\n" while /\b((?i:'"$words"'))\b[:\s]+([A-Z][A-Z0-9]+-\d+)\b/g' "$1"; }
+closing "$tmp/linear" >"$tmp/closing"
+while IFS=$'\t' read -r id phrase; do
+	ok=0
+	for c in "${closes[@]+"${closes[@]}"}"; do
+		[[ $id == "$(upper "$c")" ]] && ok=1
+	done
+	[[ $ok -eq 1 ]] ||
+		die 4 "\"$phrase\" would make Linear close $id when this merges. Write \"Part of $id\" or name it neutrally, or pass --closes $id if this PR completes it."
+done <"$tmp/closing"
+if gh api "repos/$repo/compare/$base...$branch" --jq '.commits[].commit.message' >"$tmp/commits" 2>/dev/null; then
+	closing "$tmp/commits" >"$tmp/commit-closing"
+	while IFS=$'\t' read -r id phrase; do
+		ok=0
+		for c in "${closes[@]+"${closes[@]}"}"; do
+			[[ $id == "$(upper "$c")" ]] && ok=1
+		done
+		[[ $ok -eq 1 ]] ||
+			printf 'pr-create: warning: a commit says "%s", so Linear may close %s when this merges\n' "$phrase" "$id" >&2
+	done <"$tmp/commit-closing"
+fi
+
+# --- Render ----------------------------------------------------------------
+
+me=$(gh api user --jq .login) || die 1 "can't read the signed-in GitHub account"
+# The footer, below a rule, as post-review and pr-reply render it.
+{
+	cat "$tmp/body.md"
+	printf '\n---\n\n<div align="right"><sub><i>%s on behalf of @%s</i></sub></div>\n' "$by" "$me"
+} >"$tmp/rendered.md"
+
+if [[ $dry -eq 1 ]]; then
+	if [[ -n $pr ]]; then
+		printf 'update #%s: %s\n\n' "$pr" "$title"
+	else
+		printf 'open %s%s → %s: %s\n' "$branch" "$([[ $draft -eq 1 ]] && printf ' (draft)')" "$base" "$title"
+		[[ ${#reviewers[@]} -eq 0 ]] || printf 'reviewers: %s\n' "${reviewers[*]}"
+		printf '\n'
+	fi
+	cat "$tmp/rendered.md"
+	exit 0
+fi
+
+# --- Post ------------------------------------------------------------------
+
+if [[ -n $pr ]]; then
+	gh pr edit "$pr" -R "$repo" --title "$title" --body-file "$tmp/rendered.md" >/dev/null || die 1 "GitHub refused the update"
+	url=$(gh pr view "$pr" -R "$repo" --json url --jq .url)
+	jq -nc --argjson pr "$pr" --arg url "$url" '{pr: $pr, url: $url, updated: true}'
+	exit 0
+fi
+
+args=(-R "$repo" --base "$base" --head "$branch" --title "$title" --body-file "$tmp/rendered.md")
+[[ $draft -eq 0 ]] || args+=(--draft)
+if [[ ${#reviewers[@]} -gt 0 ]]; then
+	args+=(--reviewer "$(IFS=,; printf '%s' "${reviewers[*]}")")
+fi
+url=$(gh pr create "${args[@]}") || die 1 "GitHub refused the PR"
+url=$(tail -1 <<<"$url")
+jq -nc --arg url "$url" --argjson draft "$([[ $draft -eq 1 ]] && echo true || echo false)" \
+	'{pr: ($url | split("/") | last | tonumber), url: $url, draft: $draft}'

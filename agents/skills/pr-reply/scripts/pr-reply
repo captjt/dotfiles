@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# pr-reply: answer review comments on your own PR, as an agent on your behalf.
+# See ../SKILL.md for the voice and the draft schema.
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+pr-reply: answer the review comments on your own GitHub PR, with a footer that
+names the agent and the account it acts for.
+
+Usage:
+  pr-reply open --repo OWNER/NAME --pr N
+  pr-reply post --repo OWNER/NAME --pr N --by WHO [--dry-run] DRAFT.json
+
+open   prints what still needs an answer, as JSON: unresolved review threads
+       whose last comment isn't yours, review bodies and conversation
+       comments no comment of yours links to yet, and the reviewers to
+       re-request.
+post   posts the draft: thread replies, then one conversation comment with
+       the answers to review bodies and comments, then the re-requests.
+
+Options:
+  --repo OWNER/NAME   repository (required)
+  --pr N              pull request number (required); it must be yours
+  --by WHO            the harness and model writing the replies, for the
+                      footer, such as "Claude Code (Opus 5.5)" (post only)
+  --dry-run           print what would post and change nothing
+
+Exit status:
+  0  posted, printed, or rendered with --dry-run
+  1  usage error, or GitHub refused
+  3  a reply names a commit that isn't on GitHub: push it first
+  4  the draft breaks a rule: first person, empty text, a comment that isn't
+     on this PR, or a PR that isn't yours
+EOF
+}
+
+die() {
+	local code=$1
+	shift
+	printf 'pr-reply: %s\n' "$*" >&2
+	exit "$code"
+}
+
+cmd=${1:-}
+[[ $cmd == open || $cmd == post ]] || { usage >&2; exit 1; }
+shift
+repo="" pr="" by="" draft="" dry=0
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	--repo) repo=$2; shift 2 ;;
+	--pr) pr=$2; shift 2 ;;
+	--by) by=$2; shift 2 ;;
+	--dry-run) dry=1; shift ;;
+	-h | --help) usage; exit 0 ;;
+	-*) die 1 "unknown option $1" ;;
+	*) draft=$1; shift ;;
+	esac
+done
+[[ -n $repo && -n $pr ]] || { usage >&2; exit 1; }
+[[ $pr =~ ^[0-9]+$ ]] || die 1 "--pr must be a number"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# One read of everything a round of replies needs.
+# shellcheck disable=SC2016 # GraphQL variables, not shell
+query='query($owner: String!, $name: String!, $pr: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $pr) {
+      number title state url headRefOid author { login }
+      reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
+      reviews(first: 100) { nodes { databaseId url state body submittedAt author { login __typename } } }
+      comments(first: 100) { nodes { databaseId url body createdAt author { login __typename } } }
+      reviewThreads(first: 100) { nodes {
+        isResolved isOutdated path line originalLine
+        comments(first: 50) { nodes { databaseId url body createdAt author { login __typename } } }
+      } }
+    }
+  }
+}'
+gh api graphql -f query="$query" -F owner="${repo%%/*}" -F name="${repo#*/}" -F pr="$pr" >"$tmp/pr.json" ||
+	die 1 "can't read #$pr"
+me=$(jq -r .data.viewer.login "$tmp/pr.json")
+author=$(jq -r .data.repository.pullRequest.author.login "$tmp/pr.json")
+[[ $author == "$me" ]] || die 4 "#$pr is $author's PR, not $me's. To review it, use pr-review-post."
+
+if [[ $cmd == open ]]; then
+	jq --arg me "$me" '
+		.data.repository.pullRequest as $p
+		| def who: {author: .author.login, bot: (.author.__typename == "Bot")};
+		  # Answered: a later comment of yours links to it, as post does.
+		  [$p.comments.nodes[] | select(.author.login == $me)] as $mine
+		| def answered($url; $at): any($mine[]; .createdAt > $at and (.body | contains($url)));
+		{
+			pr: $p.number, title: $p.title, state: $p.state, url: $p.url, head: $p.headRefOid,
+			threads: [$p.reviewThreads.nodes[]
+				| select(.isResolved | not)
+				| select(.comments.nodes[-1].author.login != $me)
+				| {comment_id: .comments.nodes[0].databaseId, url: .comments.nodes[0].url,
+					path, line: (.line // .originalLine), outdated: .isOutdated,
+					comments: [.comments.nodes[] | who + {body, at: .createdAt}]}],
+			reviews: [$p.reviews.nodes[]
+				| select(.author.login != $me and .state != "DISMISSED" and (.body | length) > 0)
+				| select(answered(.url; .submittedAt) | not)
+				| who + {url, state, body, at: .submittedAt}],
+			# Bots in the conversation (deploy previews, Linear links) need no answer.
+			comments: [$p.comments.nodes[]
+				| select(.author.login != $me and .author.__typename != "Bot")
+				| select(answered(.url; .createdAt) | not)
+				| who + {url, body, at: .createdAt}],
+			# Reviewers whose latest review asked for changes or commented, and
+			# who are not already requested again.
+			rerequest: (([$p.reviewRequests.nodes[].requestedReviewer.login // empty]) as $requested
+				| [$p.reviews.nodes[]
+					| select(.author.login != $me and .author.__typename == "User" and .state != "PENDING")]
+				| group_by(.author.login)
+				| map(max_by(.submittedAt))
+				| map(select(.state == "CHANGES_REQUESTED" or .state == "COMMENTED") | .author.login)
+				| map(select(. as $l | $requested | index($l) | not)))
+		}' "$tmp/pr.json"
+	exit 0
+fi
+
+# --- post: the draft follows the rules -------------------------------------
+
+[[ -n $by && -n $draft ]] || { usage >&2; exit 1; }
+[[ -f $draft ]] || die 1 "no draft at $draft"
+jq -e . "$draft" >/dev/null 2>&1 || die 4 "$draft isn't valid JSON"
+
+jq -e '[(.replies[]? | .body), (.answers[]? | .body)] | length > 0 or ((.rerequest // []) | length > 0)' "$draft" >/dev/null ||
+	die 4 "the draft has no replies, answers, or re-requests"
+jq -e '[(.replies[]? | .body // ""), (.answers[]? | .body // "")] | all(length > 0)' "$draft" >/dev/null ||
+	die 4 "every reply and answer needs a body"
+jq -e '[.answers[]? | .url // ""] | all(startswith("https://github.com/"))' "$draft" >/dev/null ||
+	die 4 "every answer needs the url of the review or comment it answers"
+
+# The footer says who wrote it, so the text never speaks in the first person.
+# Code spans and fenced blocks are skipped. post-review runs the same check.
+jq -r '[(.replies[]? | .body), (.answers[]? | .body)] | .[]' "$draft" >"$tmp/text"
+perl -0777 -pe 's/```.*?```//gs; s/`[^`\n]*`//g' "$tmp/text" >"$tmp/prose"
+if hits=$(grep -nE "(^|[^[:alnum:]_/'-])(I|I'm|I've|I'd|I'll|my|My|me|we|We|we're|We're|our|Our|us)([^[:alnum:]_/'-]|$)" "$tmp/prose" | cut -c1-200); then
+	die 4 "the draft speaks in the first person; the footer already says who wrote it. Rewrite these lines:
+$hits"
+fi
+
+# Every commit a reply names is on GitHub, so "Fixed in abc1234" links to the
+# pushed fix. Hex words with no digit, such as "deadbeef", aren't commits.
+perl -0777 -pe 's/```.*?```//gs' "$tmp/text" | perl -ne 'print "$1\n" while /\b([0-9a-f]{7,40})\b/g' | sort -u >"$tmp/shas"
+while IFS= read -r sha; do
+	[[ $sha =~ [0-9] && $sha =~ [a-f] ]] || continue
+	gh api "repos/$repo/commits/$sha" --silent 2>/dev/null ||
+		die 3 "a reply names $sha, which isn't on GitHub. Push it first."
+done <"$tmp/shas"
+
+# A thread takes replies on its first comment, so map any comment in it there.
+jq '[.data.repository.pullRequest.reviewThreads.nodes[]
+	| .comments.nodes[0] as $root
+	| .comments.nodes[] | {key: (.databaseId | tostring), value: {root: $root.databaseId, url: $root.url}}]
+	| from_entries' "$tmp/pr.json" >"$tmp/threads.json"
+jq -c '.replies[]?' "$draft" >"$tmp/replies.jsonl"
+while IFS= read -r reply; do
+	id=$(jq -r '.comment_id // ""' <<<"$reply")
+	jq -e --arg id "$id" 'has($id)' "$tmp/threads.json" >/dev/null ||
+		die 4 "comment $id isn't in a review thread on #$pr"
+done <"$tmp/replies.jsonl"
+
+state=$(jq -r .data.repository.pullRequest.state "$tmp/pr.json")
+if [[ $state != OPEN ]] && jq -e '(.rerequest // []) | length > 0' "$draft" >/dev/null; then
+	die 4 "#$pr is $state, so there's no review to re-request"
+fi
+jq -e --arg me "$me" '(.rerequest // []) | index($me) | not' "$draft" >/dev/null ||
+	die 4 "you can't re-request your own review"
+
+# --- Render ----------------------------------------------------------------
+
+# The footer, below a rule, as post-review renders it.
+# shellcheck disable=SC2016 # jq, not shell, expands these
+footer='def footer: "---\n\n<div align=\"right\"><sub><i>" + $by + " on behalf of @" + $me + "</i></sub></div>";'
+
+jq -c --arg by "$by" --arg me "$me" --slurpfile threads "$tmp/threads.json" "$footer"'
+	[.replies[]? | $threads[0][.comment_id | tostring] as $t
+		| {comment_id: $t.root, url: $t.url, body: (.body + "\n\n" + footer)}]' "$draft" >"$tmp/out-replies.json"
+
+# Answers to review bodies and conversation comments go in one comment. Each
+# starts with a link to what it answers, which is how open knows it's answered.
+jq -r --arg by "$by" --arg me "$me" "$footer"'
+	if ((.answers // []) | length) == 0 then ""
+	else ([.answers[] | "> **[" + (.label // "This comment") + "](" + .url + ")**"
+			+ (if (.quote // "") != "" then "\n> " + (.quote | gsub("\n"; "\n> ")) else "" end)
+			+ "\n\n" + .body] | join("\n\n")) + "\n\n" + footer
+	end' "$draft" >"$tmp/answers.md"
+
+jq -c '.rerequest // []' "$draft" >"$tmp/rerequest.json"
+
+if [[ $dry -eq 1 ]]; then
+	jq -r '.[] | "── reply in the thread at " + .url + " ──\n" + .body + "\n"' "$tmp/out-replies.json"
+	if [[ -s $tmp/answers.md && $(<"$tmp/answers.md") != "" ]]; then
+		printf '── conversation comment ──\n%s\n\n' "$(<"$tmp/answers.md")"
+	fi
+	jq -r 'if length > 0 then "── re-request review from: " + join(", ") + " ──" else empty end' "$tmp/rerequest.json"
+	exit 0
+fi
+
+# --- Post: replies, the answers, then the re-requests -----------------------
+
+replied=0
+while IFS= read -r reply; do
+	[[ -n $reply ]] || continue
+	id=$(jq -r .comment_id <<<"$reply")
+	jq '{body}' <<<"$reply" >"$tmp/reply.json"
+	gh api -X POST "repos/$repo/pulls/$pr/comments/$id/replies" --input "$tmp/reply.json" >/dev/null ||
+		die 1 "GitHub refused the reply to comment $id after $replied replies posted"
+	replied=$((replied + 1))
+done < <(jq -c '.[]' "$tmp/out-replies.json")
+
+comment=null
+if [[ $(<"$tmp/answers.md") != "" ]]; then
+	jq -Rs '{body: .}' "$tmp/answers.md" >"$tmp/comment.json"
+	url=$(gh api -X POST "repos/$repo/issues/$pr/comments" --input "$tmp/comment.json" --jq .html_url) ||
+		die 1 "GitHub refused the conversation comment after $replied replies posted"
+	comment=$(jq -n --arg u "$url" '$u')
+fi
+
+if [[ $(jq length "$tmp/rerequest.json") -gt 0 ]]; then
+	jq '{reviewers: .}' "$tmp/rerequest.json" >"$tmp/reviewers.json"
+	gh api -X POST "repos/$repo/pulls/$pr/requested_reviewers" --input "$tmp/reviewers.json" >/dev/null ||
+		die 1 "GitHub refused the re-requests; the replies and comment posted"
+fi
+
+jq -nc --argjson replies "$replied" --argjson comment "$comment" --slurpfile r "$tmp/rerequest.json" \
+	'{replies: $replies, comment: $comment, rerequested: $r[0]}'
