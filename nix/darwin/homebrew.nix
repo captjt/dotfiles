@@ -16,7 +16,6 @@
       "aws-iam-authenticator"
       "awscli"
       "azcopy"
-      "azure-cli"
       "bash-completion"
       "bat"
       "blackbox"
@@ -41,8 +40,8 @@
       "fontconfig"
       "fzf"
       "gcc"
-      "gh"
       "gflags"
+      "gh"
       "git"
       "git-delta"
       "git-lfs"
@@ -74,12 +73,13 @@
       "openjdk"
       "openjpeg"
       "openssl@3"
+      "pinentry-mac"
       "pkgconf"
+      "pnpm"
       "protobuf"
       "pwgen"
       "pyenv"
       "pyenv-virtualenv"
-      "python-certifi"
       "qt"
       "ripgrep"
       "ruff"
@@ -91,6 +91,7 @@
       "sqlite"
       "srt"
       "starship"
+      "terminal-notifier"
       "terragrunt"
       "tfenv"
       "tree"
@@ -104,6 +105,12 @@
       "zoxide"
       "zsh-syntax-highlighting"
       "zstd"
+    ];
+
+    casks = [
+      "azure-cli"
+      "codex"
+      "gcloud-cli"
     ];
   };
 }

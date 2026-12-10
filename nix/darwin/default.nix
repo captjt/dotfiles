@@ -9,10 +9,9 @@
     ./homebrew.nix
   ];
 
-  nix.settings.experimental-features = [
-    "nix-command"
-    "flakes"
-  ];
+  # Determinate Nix manages the Nix install, daemon and /etc/nix/nix.conf
+  # (flakes are on by default), so nix-darwin must not.
+  nix.enable = false;
 
   nixpkgs.config.allowUnfree = true;
 
