@@ -53,7 +53,7 @@
   ui = true
 
 [gpg]
-  program = /usr/local/bin/gpg
+  program = gpg
 
 [filter "lfs"]
   smudge = git-lfs smudge -- %f

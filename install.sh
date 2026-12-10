@@ -9,29 +9,31 @@ export DOTFILES="$HOME/.dotfiles"
 # Setup and configure antidote.
 # Project page: https://github.com/mattmc3/antidote
 setup_antidote() {
-	command -v antidote >/dev/null && {
-		antidote bundle < "$HOME/.dotfiles/antibody/bundles.txt" > ~/.zsh_plugins.zsh
-		antidote update
-		return
-	}
+	local antidote_zsh
 
-	if command -v brew >/dev/null 2>&1; then
-		brew install antidote || brew upgrade antidote
-	else
+	if ! command -v brew >/dev/null 2>&1; then
 		echo "Homebrew is required to install antidote automatically."
 		return 0
 	fi
 
-	antidote bundle < "$HOME/.dotfiles/antibody/bundles.txt" > ~/.zsh_plugins.zsh
-	antidote update
+	brew list antidote >/dev/null 2>&1 || brew install antidote
+	antidote_zsh="$(brew --prefix antidote)/share/antidote/antidote.zsh"
+
+	# antidote is a zsh function, not an executable, so it must run inside zsh.
+	zsh -c "source '$antidote_zsh' \
+		&& antidote bundle < '$HOME/.dotfiles/antibody/bundles.txt' > '$HOME/.zsh_plugins.zsh' \
+		&& antidote update"
 }
 
 setup_nvm() {
-	command -v nvm >/dev/null && return
+	# nvm is a shell function, so check for its install rather than a command.
+	[ -s "$HOME/.nvm/nvm.sh" ] && return
 
 	NVM_VERSION="v0.39.5"
 
-	curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/"$NVM_VERSION"/install.sh | bash
+	# nvm/path.zsh already loads nvm; PROFILE=/dev/null stops the installer
+	# appending to ~/.zshrc, which is a symlink into this repo.
+	curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/"$NVM_VERSION"/install.sh | PROFILE=/dev/null bash
 }
 
 backup_existing_path() {
