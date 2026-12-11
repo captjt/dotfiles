@@ -1,12 +1,12 @@
 set shell := ["zsh", "-cu"]
 
-shell_files := "config/zshrc zsh/*.zsh fzf/*.zsh kubernetes/*.zsh gcloud/*.zsh docker/*.zsh nvm/*.zsh pyenv/*.zsh rust/*.zsh go/*.zsh homebrew/*.zsh az/*.zsh npm/*.zsh just/*.zsh zoxide/*.zsh direnv/*.zsh mise/*.zsh github/*.zsh"
-bash_files := "install.sh bin/agent-handoff bin/rex-agent bin/gauth bin/gcr-reports bin/k8s-new-user bin/k8s-resource-requests bin/install_kubectl bin/install_terraform bin/install_terragrunt bin/install_gcloud bin/install_go_osx"
+shell_files := "config/zshrc zsh/*.zsh fzf/*.zsh kubernetes/*.zsh gcloud/*.zsh docker/*.zsh nvm/*.zsh pyenv/*.zsh rust/*.zsh go/*.zsh homebrew/*.zsh az/*.zsh npm/*.zsh just/*.zsh zoxide/*.zsh direnv/*.zsh mise/*.zsh github/*.zsh pi/*.zsh"
+bash_files := "install.sh bin/agent-skills bin/agent-handoff bin/rex-agent bin/gauth bin/gcr-reports bin/k8s-new-user bin/k8s-resource-requests bin/install_kubectl bin/install_terraform bin/install_terragrunt bin/install_gcloud bin/install_go_osx"
 
 default:
   just --list
 
-check: shell-syntax shellcheck secrets
+check: shell-syntax shellcheck pi-test secrets
 
 agent-skills:
   ./install.sh --agent-skills
@@ -17,6 +17,9 @@ shell-syntax:
 
 shellcheck:
   shellcheck {{bash_files}}
+
+pi-test:
+  . "$HOME/.nvm/nvm.sh" && node --test pi/extensions/**/*.test.ts
 
 secrets:
   if command -v gitleaks >/dev/null 2>&1; then gitleaks detect --source . --redact; else echo "gitleaks is not installed"; fi

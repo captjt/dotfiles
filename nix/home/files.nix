@@ -16,9 +16,10 @@
 
     ".nvm/default-packages".source = dotfilesPath + /nvm/default-packages;
 
-    ".agents".source = dotfilesPath + /agents;
-
     ".config/rex".source = dotfilesPath + /rex;
+
+    ".pi/agent/AGENTS.md".source = dotfilesPath + /codex/AGENTS.md;
+    ".pi/agent/extensions".source = dotfilesPath + /pi/extensions;
 
     ".codex/AGENTS.md".source = dotfilesPath + /codex/AGENTS.md;
   };

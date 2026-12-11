@@ -1,23 +1,44 @@
-# Shared Agent Skills
+# Agent Skills
 
-This directory is the dotfiles-managed source for global agent skills.
+`~/.agents/skills` holds two kinds of skills side by side:
 
-- `agents` is linked to `~/.agents`.
-- `agents/skills` is the shared skill directory.
-- `agents/.skill-lock.json` preserves Skills CLI install metadata.
-- `install.sh` also links every shared skill into agent-specific skill directories when the agent config directory exists, currently Codex, Claude Code, Factory, and Antigravity (`agy`).
+| Kind | Where it lives | Committed? |
+| --- | --- | --- |
+| **dotfiles** | `agents/skills/<name>` in this repo, linked into `~/.agents/skills` | Yes |
+| **global** | a folder in `~/.agents/skills`, installed by the [skills CLI](https://github.com/vercel-labs/skills) and tracked in its lock (`~/.agents/.skill-lock.json`) | No, local to the machine |
 
-Add or update skills with the normal Skills CLI commands, for example:
+Pi and Codex read `~/.agents/skills` directly. `agent-skills link` also links
+every skill into the agents that use their own folder: Claude Code
+(`~/.claude/skills`), Codex (`~/.codex/skills`), Droid (`~/.factory/skills`),
+and Antigravity (`~/.gemini/config/skills`).
 
-```shell
-npx skills add owner/repo@skill-name
-npx skills update
-```
+## agent-skills
 
-Because `~/.agents` points back into this repo after installation, skill changes are captured as dotfiles changes.
-
-Refresh the links without running the full machine bootstrap:
+`bin/agent-skills` (on PATH through `~/.bin`) manages both kinds:
 
 ```shell
-just agent-skills
+agent-skills list                    # every skill, its kind, and its source
+agent-skills add owner/repo          # install a global skill (pick which ones)
+agent-skills add mattpocock/skills --skill handoff
+agent-skills update                  # update global skills from their sources
+agent-skills remove handoff          # remove a global skill
+agent-skills new my-skill            # start a dotfiles skill in agents/skills
+agent-skills adopt handoff           # move a global skill into the dotfiles
+agent-skills link                    # relink after a pull, and prune broken links
 ```
+
+Try a skill as a global install first, and `adopt` it once it's worth having
+on every machine. Commit `agents/skills/<name>` after `new` or `adopt`.
+
+`install.sh` runs `agent-skills link`, and so does `just agent-skills`.
+
+## Notes
+
+- Give a global skill a name no dotfiles skill uses. `agent-skills link` warns
+  when both exist and leaves them as they are.
+- Older setups linked all of `~/.agents` into this repo, so global installs
+  landed in the dotfiles. `agent-skills link` replaces that link with a real
+  folder (only the link is removed).
+- An app that installs its own skill into `~/.agents/skills` (Wheelhouse does)
+  writes into the repo when that skill is a dotfiles skill, because the entry
+  is a link.

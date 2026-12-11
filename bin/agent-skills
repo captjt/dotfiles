@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# agent-skills: manage the global agent skills in ~/.agents/skills.
+#
+# Two kinds of skills live side by side in ~/.agents/skills:
+#   dotfiles  links into ~/.dotfiles/agents/skills: yours, committed to the repo.
+#   global    folders the skills CLI installed (`npx skills add -g`), tracked in
+#             its lock file. They stay on this machine and are never committed.
+#
+# Every skill is then linked into the agents that don't read ~/.agents/skills
+# on their own (Claude Code, Codex, Droid, Antigravity). Pi reads it directly.
+
+set -euo pipefail
+
+DOTFILES="${DOTFILES:-$HOME/.dotfiles}"
+REPO_SKILLS="$DOTFILES/agents/skills"
+AGENTS_DIR="$HOME/.agents"
+SKILLS_DIR="$AGENTS_DIR/skills"
+
+# Where the skills CLI keeps its global lock.
+if [ -n "${XDG_STATE_HOME:-}" ]; then
+	LOCK_FILE="$XDG_STATE_HOME/skills/.skill-lock.json"
+else
+	LOCK_FILE="$AGENTS_DIR/.skill-lock.json"
+fi
+
+# Agents whose global skills folder isn't ~/.agents/skills. A folder is only
+# filled when its agent is installed (its parent folder exists).
+CONSUMER_DIRS=(
+	"$HOME/.claude/skills"
+	"$HOME/.codex/skills"
+	"$HOME/.factory/skills"
+	"$HOME/.gemini/config/skills"
+	"$HOME/.gemini/antigravity/skills"
+)
+
+usage() {
+	cat <<EOF
+Usage: agent-skills <command> [args]
+
+  list                 Show every skill in ~/.agents/skills and where it comes from
+  add <source> [args]  Install a global skill with the skills CLI (not committed)
+                       e.g. agent-skills add mattpocock/skills --skill handoff
+  update [names...]    Update global skills from their sources
+  remove <name>        Remove a global skill
+  new <name>           Create a dotfiles skill in agents/skills and link it
+  adopt <name>         Move a global skill into the dotfiles, to commit it
+  link                 Link dotfiles skills and fan every skill out to the agents
+
+Dotfiles skills: $REPO_SKILLS
+Global lock:     $LOCK_FILE
+EOF
+}
+
+info() { printf ' %s\n' "$*"; }
+warn() { printf ' warning: %s\n' "$*" >&2; }
+die() {
+	printf ' error: %s\n' "$*" >&2
+	exit 1
+}
+
+valid_name() {
+	[[ "$1" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+}
+
+# Older setups linked all of ~/.agents into the repo, so the skills CLI wrote
+# global installs and its lock into the dotfiles. Replace that link with a real
+# folder. Only the link is removed; the repo is untouched.
+ensure_layout() {
+	if [ -L "$AGENTS_DIR" ]; then
+		local target
+		target="$(cd "$AGENTS_DIR" 2>/dev/null && pwd -P || true)"
+		if [ "$target" != "$(cd "$DOTFILES/agents" && pwd -P)" ]; then
+			die "$AGENTS_DIR is a link to ${target:-a missing folder}; move it aside and rerun"
+		fi
+		rm "$AGENTS_DIR"
+		info "Replaced the $AGENTS_DIR link into the dotfiles with a real folder"
+	fi
+	mkdir -p "$SKILLS_DIR"
+}
+
+lock_source() {
+	[ -f "$LOCK_FILE" ] || return 0
+	jq -r --arg name "$1" '.skills[$name].source // empty' "$LOCK_FILE"
+}
+
+is_repo_link() {
+	[ -L "$1" ] && [ "$(readlink "$1")" = "$REPO_SKILLS/$(basename "$1")" ]
+}
+
+link_repo_skills() {
+	local src name dest
+	for src in "$REPO_SKILLS"/*/; do
+		src="${src%/}"
+		[ -f "$src/SKILL.md" ] || continue
+		name="$(basename "$src")"
+		dest="$SKILLS_DIR/$name"
+
+		if is_repo_link "$dest"; then
+			continue
+		elif [ -L "$dest" ]; then
+			warn "$name: $dest links to $(readlink "$dest"), not the dotfiles; left as is"
+		elif [ -e "$dest" ]; then
+			warn "$name: a global skill with this name is installed; remove one of them"
+		else
+			ln -s "$src" "$dest"
+			info "Linked $name"
+		fi
+	done
+}
+
+# Remove broken links left behind by skills deleted from the repo or removed
+# with the skills CLI. Only links that point into the dotfiles or ~/.agents.
+prune_links() {
+	local dir link target
+	for dir in "$SKILLS_DIR" "${CONSUMER_DIRS[@]}"; do
+		[ -d "$dir" ] || continue
+		for link in "$dir"/*; do
+			[ -L "$link" ] && [ ! -e "$link" ] || continue
+			target="$(readlink "$link")"
+			case "$target" in
+			"$DOTFILES"/* | "$AGENTS_DIR"/* | ../../.agents/*)
+				rm "$link"
+				info "Removed broken link $link"
+				;;
+			esac
+		done
+	done
+}
+
+fan_out() {
+	local dir skill name link
+
+	# Antigravity reads ~/.gemini/config/skills, which it doesn't create itself.
+	if [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-cli" ] ||
+		command -v agy >/dev/null 2>&1; then
+		mkdir -p "$HOME/.gemini/config"
+	fi
+
+	for dir in "${CONSUMER_DIRS[@]}"; do
+		[ -d "$(dirname "$dir")" ] || continue
+		mkdir -p "$dir"
+		for skill in "$SKILLS_DIR"/*; do
+			[ -d "$skill" ] || continue
+			name="$(basename "$skill")"
+			link="$dir/$name"
+			if [ -L "$link" ]; then
+				continue
+			elif [ -e "$link" ]; then
+				warn "$link exists and isn't a link; skipped"
+			else
+				ln -s "$skill" "$link"
+			fi
+		done
+	done
+}
+
+# The skills CLI through npx. nvm only loads in interactive shells.
+skills_cli() {
+	if ! command -v npx >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then
+		set +u
+		# shellcheck disable=SC1091
+		. "$HOME/.nvm/nvm.sh"
+		set -u
+	fi
+	command -v npx >/dev/null 2>&1 || die "npx not found; install Node first (nvm install --lts)"
+	npx -y skills "$@"
+}
+
+cmd_link() {
+	ensure_layout
+	link_repo_skills
+	prune_links
+	fan_out
+}
+
+cmd_list() {
+	ensure_layout
+	local entry name kind source
+	printf ' %-24s %-10s %s\n' SKILL KIND SOURCE
+	for entry in "$SKILLS_DIR"/*; do
+		[ -e "$entry" ] || [ -L "$entry" ] || continue
+		name="$(basename "$entry")"
+		source=""
+		if is_repo_link "$entry"; then
+			kind="dotfiles"
+			source="agents/skills/$name"
+		elif [ -L "$entry" ]; then
+			kind="link"
+			source="$(readlink "$entry")"
+			[ -e "$entry" ] || source="$source (broken)"
+		else
+			source="$(lock_source "$name")"
+			if [ -n "$source" ]; then
+				kind="global"
+			else
+				kind="local"
+				source="not in the skills lock"
+			fi
+		fi
+		printf ' %-24s %-10s %s\n' "$name" "$kind" "$source"
+	done
+	for entry in "$REPO_SKILLS"/*/; do
+		name="$(basename "$entry")"
+		[ -e "$SKILLS_DIR/$name" ] || [ -L "$SKILLS_DIR/$name" ] ||
+			printf ' %-24s %-10s %s\n' "$name" "dotfiles" "not linked: run agent-skills link"
+	done
+}
+
+cmd_add() {
+	[ $# -ge 1 ] || die "usage: agent-skills add <source> [skills CLI args]"
+	ensure_layout
+	# -a pi installs into ~/.agents/skills only; fan_out links the other agents.
+	skills_cli add "$@" --global --agent pi
+	cmd_link
+}
+
+cmd_update() {
+	ensure_layout
+	skills_cli update --global --yes "$@"
+	cmd_link
+}
+
+cmd_remove() {
+	[ $# -eq 1 ] || die "usage: agent-skills remove <name>"
+	local name="$1"
+	is_repo_link "$SKILLS_DIR/$name" &&
+		die "$name is a dotfiles skill; delete agents/skills/$name from the repo, then run agent-skills link"
+	skills_cli remove "$name" --global --yes --agent '*'
+	prune_links
+}
+
+cmd_new() {
+	[ $# -eq 1 ] || die "usage: agent-skills new <name>"
+	local name="$1" dir
+	valid_name "$name" || die "use lowercase letters, digits, '.', '_' and '-' for the name"
+	dir="$REPO_SKILLS/$name"
+	[ -e "$dir" ] && die "$dir already exists"
+	[ -e "$SKILLS_DIR/$name" ] && die "a global skill named $name is installed"
+
+	mkdir -p "$dir"
+	cat >"$dir/SKILL.md" <<EOF
+---
+name: $name
+description: What this skill does, and when an agent should use it.
+---
+
+# $name
+
+EOF
+	cmd_link
+	info "Created $dir/SKILL.md"
+}
+
+cmd_adopt() {
+	[ $# -eq 1 ] || die "usage: agent-skills adopt <name>"
+	local name="$1" src
+	src="$SKILLS_DIR/$name"
+	[ -d "$src" ] && [ ! -L "$src" ] || die "$name isn't a global skill in $SKILLS_DIR"
+	[ -e "$REPO_SKILLS/$name" ] && die "agents/skills/$name already exists in the dotfiles"
+
+	if [ -n "$(lock_source "$name")" ]; then
+		# Copy, then let the skills CLI drop its folder, lock entry and agent links.
+		cp -R "$src" "$REPO_SKILLS/$name"
+		skills_cli remove "$name" --global --yes --agent '*'
+	else
+		mv "$src" "$REPO_SKILLS/$name"
+	fi
+	cmd_link
+	info "Adopted $name into agents/skills/$name; commit it to share it"
+}
+
+main() {
+	local command="${1:-}"
+	[ $# -gt 0 ] && shift
+	case "$command" in
+	list | ls) cmd_list "$@" ;;
+	add) cmd_add "$@" ;;
+	update) cmd_update "$@" ;;
+	remove | rm) cmd_remove "$@" ;;
+	new) cmd_new "$@" ;;
+	adopt) cmd_adopt "$@" ;;
+	link) cmd_link "$@" ;;
+	"" | -h | --help | help) usage ;;
+	*)
+		usage >&2
+		exit 1
+		;;
+	esac
+}
+
+main "$@"

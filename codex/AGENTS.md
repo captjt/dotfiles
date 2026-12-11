@@ -1,4 +1,4 @@
-# Global Codex Guidance
+# Global Agent Guidance
 
 ## Work Style
 - Inspect the repo before changing files. Prefer `rg` and `rg --files` for search.

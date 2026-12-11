@@ -1,7 +1,11 @@
 - link:
-    # Shared agent skills:
-    ~/.agents:
-      path: agents
+    # Pi: global instructions (shared with Codex) and extensions. Its
+    # settings.json and auth.json stay local to each machine.
+    ~/.pi/agent/AGENTS.md:
+      path: codex/AGENTS.md
+      create: true
+    ~/.pi/agent/extensions:
+      path: pi/extensions
       create: true
 
     # Codex settings:

@@ -22,11 +22,6 @@
       path: nvm/default-packages
       create: true
 
-    # Shared agent skills:
-    ~/.agents:
-      path: agents
-      create: true
-
     # Rex config (init.lua loads any local actions):
     ~/.config/rex: rex
 
@@ -63,6 +58,15 @@
     # in ~/.config/zed/themes, so pick "Forge" in the theme selector (cmd-k cmd-t).
     ~/.config/zed/themes/forge.json:
       path: zed/themes/forge.json
+      create: true
+
+    # Pi: global instructions (shared with Codex) and extensions. Its
+    # settings.json and auth.json stay local to each machine.
+    ~/.pi/agent/AGENTS.md:
+      path: codex/AGENTS.md
+      create: true
+    ~/.pi/agent/extensions:
+      path: pi/extensions
       create: true
 
     # Codex settings:

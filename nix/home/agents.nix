@@ -1,5 +1,20 @@
-{ lib, ... }:
+{ lib, dotfilesPath, ... }:
+let
+  # Each dotfiles skill gets its own link, so ~/.agents/skills stays a real
+  # folder that the skills CLI can also install global skills into.
+  skillsDir = dotfilesPath + /agents/skills;
+  skillNames = builtins.attrNames (
+    lib.filterAttrs (_: type: type == "directory") (builtins.readDir skillsDir)
+  );
+in
 {
+  home.file = builtins.listToAttrs (
+    map (name: {
+      name = ".agents/skills/${name}";
+      value.source = skillsDir + "/${name}";
+    }) skillNames
+  );
+
   home.activation.linkGlobalAgentSkills = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     skills_dir="$HOME/.agents/skills"
 

@@ -74,54 +74,36 @@ prepare_codex_agents_link() {
 	prepare_link_path "$agents_file"
 }
 
-prepare_global_agent_skills_links() {
-	prepare_link_path "$HOME/.agents"
+prepare_pi_links() {
+	mkdir -p "$HOME/.pi/agent"
+	prepare_link_path "$HOME/.pi/agent/AGENTS.md"
+	prepare_link_path "$HOME/.pi/agent/extensions"
 }
 
-link_global_agent_skills_to_consumers() {
-	local skills_dir="$HOME/.agents/skills"
-	local consumer_dir
-	local consumer_parent
-	local skill_path
-	local skill_name
-	local link_path
-	local consumer_dirs=(
-		"$HOME/.codex/skills"
-		"$HOME/.claude/skills"
-		"$HOME/.factory/skills"
-		"$HOME/.gemini/config/skills"
-		"$HOME/.gemini/antigravity/skills"
-	)
+# Your dotfiles skills and the global ones from the skills CLI share
+# ~/.agents/skills; bin/agent-skills links them and fans them out to the agents.
+link_agent_skills() {
+	"${BASEDIR}/bin/agent-skills" link
+}
 
-	[ -d "$skills_dir" ] || return
-
-	if [ -d "$HOME/.gemini/antigravity" ] || [ -d "$HOME/.gemini/antigravity-cli" ] || command -v agy >/dev/null 2>&1; then
-		mkdir -p "$HOME/.gemini/config"
+# pi, the coding agent (pi.dev), as a global npm package on nvm's default Node.
+# nvm/default-packages adds it to every Node version nvm installs later.
+setup_pi() {
+	if ! command -v npm >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then
+		set +eu
+		# shellcheck disable=SC1091
+		. "$HOME/.nvm/nvm.sh"
+		set -eu
 	fi
 
-	for consumer_dir in "${consumer_dirs[@]}"; do
-		consumer_parent="$(dirname "$consumer_dir")"
-		[ -d "$consumer_parent" ] || continue
+	if ! command -v npm >/dev/null 2>&1; then
+		echo " Skipping pi: install Node first (nvm install --lts), then rerun."
+		return 0
+	fi
 
-		mkdir -p "$consumer_dir"
+	command -v pi >/dev/null 2>&1 && return
 
-		for skill_path in "$skills_dir"/*; do
-			[ -d "$skill_path" ] || continue
-
-			skill_name="$(basename "$skill_path")"
-			link_path="$consumer_dir/$skill_name"
-
-			if [ -L "$link_path" ]; then
-				continue
-			fi
-
-			if [ -e "$link_path" ]; then
-				backup_existing_path "$link_path"
-			fi
-
-			ln -s "$skill_path" "$link_path"
-		done
-	done
+	npm install -g @earendil-works/pi-coding-agent
 }
 
 setup_go() {
@@ -185,11 +167,11 @@ setup_agent_skills() {
 	cd "${BASEDIR}"
 	git submodule update --init --recursive "${DOTBOT_DIR}"
 	prepare_codex_agents_link
-	prepare_global_agent_skills_links
+	prepare_pi_links
 
 	"${BASEDIR}/${DOTBOT_DIR}/${DOTBOT_BIN}" -d "${BASEDIR}" \
 		-c "agents${CONFIG_SUFFIX}"
-	link_global_agent_skills_to_consumers
+	link_agent_skills
 }
 
 if [ "${1:-}" = "--agent-skills" ]; then
@@ -202,7 +184,7 @@ fi
 cd "${BASEDIR}"
 git submodule update --init --recursive "${DOTBOT_DIR}"
 prepare_codex_agents_link
-prepare_global_agent_skills_links
+prepare_pi_links
 
 # Check the OS - install Brews with dotbot-brew if on Darwin based machine.
 if [ "$(uname -s)" = "Darwin" ]; then
@@ -223,7 +205,7 @@ fi
 # Run dotbot with the base configurations.
 "${BASEDIR}/${DOTBOT_DIR}/${DOTBOT_BIN}" -d "${BASEDIR}" \
 	-c "${BASE_CONFIG_PREFIX}${CONFIG_SUFFIX}"
-link_global_agent_skills_to_consumers
+link_agent_skills
 
 # Check your current shell. If your active shell is ZSH setup antibody.
 case $SHELL in
@@ -241,3 +223,4 @@ esac
 # setup_go
 setup_nvm
 setup_starship
+setup_pi
